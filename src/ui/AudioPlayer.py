@@ -125,6 +125,8 @@ class AudioPlayer(QtWidgets.QDialog):
             if getattr(self, 'player', None) is not None:
                 try:
                     self.player.stop()
+                    # Release the file handle so the decrypted copy can be deleted.
+                    self.player.setSource(QtCore.QUrl())
                 except Exception:
                     pass
             # Lower volume to avoid audio leaks

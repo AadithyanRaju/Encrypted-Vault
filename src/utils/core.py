@@ -237,6 +237,25 @@ def cmd_ls(args: argparse.Namespace) -> None:
         kmaster.wipe()
 
 
+def decrypt_entry(repo: Path, entry: dict, kmaster: "bytes | SecureBytes") -> bytes:
+    """Decrypt one file entry using an already-derived master key.
+
+    Lets the GUI open files without re-running Argon2 for every file.
+    """
+    wrap = entry["file_key_wrap"]
+    file_key = SecureBytes(
+        aead_decrypt(bytes(kmaster), base64.b64decode(wrap["nonce"]), base64.b64decode(wrap["ct"]))
+    )
+    try:
+        blob = (Path(repo) / entry["blob"]).read_bytes()
+        # 12-byte nonce + 16-byte GCM tag is the minimum (empty file)
+        if len(blob) < 28:
+            raise ValueError("Corrupt blob")
+        return AESGCM(bytes(file_key)).decrypt(blob[:12], blob[12:], None)
+    finally:
+        file_key.wipe()
+
+
 def cmd_extract(args: argparse.Namespace) -> None:
     repo = Path(args.repo)
     fid = args.id
@@ -250,22 +269,11 @@ def cmd_extract(args: argparse.Namespace) -> None:
             print(f"[!] No such id: {fid}")
             sys.exit(1)
 
-        # Unwrap per-file key
-        wrap = match["file_key_wrap"]
-        file_key = SecureBytes(
-            aead_decrypt(bytes(kmaster), base64.b64decode(wrap["nonce"]), base64.b64decode(wrap["ct"]))
-        )
         try:
-            # Read blob and decrypt
-            blob_path = Path(repo) / match["blob"]
-            blob = blob_path.read_bytes()
-            if len(blob) < 13:
-                print("[!] Corrupt blob")
-                sys.exit(1)
-            file_nonce, file_ct = blob[:12], blob[12:]
-            plaintext = AESGCM(bytes(file_key)).decrypt(file_nonce, file_ct, None)
-        finally:
-            file_key.wipe()
+            plaintext = decrypt_entry(repo, match, kmaster)
+        except ValueError as e:
+            print(f"[!] {e}")
+            sys.exit(1)
     finally:
         kmaster.wipe()
 

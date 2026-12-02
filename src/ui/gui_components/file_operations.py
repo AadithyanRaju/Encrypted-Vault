@@ -1,9 +1,7 @@
 """File operations for the GUI application."""
 import argparse
-import mimetypes
 import os
 import sys
-import tempfile
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -16,11 +14,6 @@ from utils.core import unlock, cmd_extract, cmd_add, update_file_in_vault, prepa
 from crypto.aead import aead_encrypt
 from storage.vault import save_vault
 from utils.helper import repo_paths
-from ui.ImageViewer import ImageViewer
-from ui.TextEditor import TextEditor
-from ui.PDFViewer import PDFViewer
-from ui.VideoPlayer import VideoPlayer
-from ui.AudioPlayer import AudioPlayer
 
 
 def _safe_filename(name: str) -> str:
@@ -36,23 +29,6 @@ def _safe_output_path(out_dir: str, relpath: str | None, name: str) -> Path:
     if not candidate.is_relative_to(root):
         candidate = root / _safe_filename(name)
     return candidate
-
-
-def close_open_viewers(parent_window) -> bool:
-    """Close every viewer/editor window opened from the vault.
-
-    Closing a viewer removes its decrypted temporary copy. Returns False if
-    any window refused to close (e.g. the user cancelled an unsaved-changes
-    prompt), so callers can abort locking instead of leaving plaintext behind.
-    """
-    viewers = list(getattr(parent_window, "_open_viewers", []))
-    for viewer in viewers:
-        try:
-            viewer.close()
-        except Exception:
-            pass
-    remaining = [v for v in getattr(parent_window, "_open_viewers", []) if v.isVisible()]
-    return not remaining
 
 
 def add_single_file(parent_window, repo, passphrase, populate_callback):
@@ -346,152 +322,6 @@ def remove_selected_files(parent_window, repo, passphrase, selected_files, popul
             return None, None
     
     return None, None
-
-
-def open_file_viewer(parent_window, repo, passphrase, selected_files, current_file_id_setter, on_text_file_saved_callback):
-    """Open file viewers for the selected files using parallel extraction.
-
-    Multiple files are extracted concurrently via a thread pool and each
-    viewer is opened as a non-modal window so all can be used simultaneously.
-
-    Args:
-        parent_window: Parent window for dialogs
-        repo: Repository path
-        passphrase: Master passphrase
-        selected_files: List of (file_id, name, relpath) tuples
-        current_file_id_setter: Function to set the current file ID
-        on_text_file_saved_callback: Callback for when text file is saved
-    """
-    if not repo:
-        parent_window.show_message("Please select a repository first", "warning")
-        return
-
-    if not selected_files:
-        parent_window.show_message("Please select a file to open", "warning")
-        return
-    
-    if len(selected_files) > 1:
-        parent_window.show_message("Please select only one file to open", "warning")
-        return
-    
-    fid, name, relpath = selected_files[0]
-    
-    # Store current file ID for saving
-    current_file_id_setter(fid)
-    
-    # Extract a single file to a temp location (runs in a worker thread)
-    def extract_to_temp(fid_name_relpath):
-        fid, name, relpath = fid_name_relpath
-        temp_dir = tempfile.mkdtemp(prefix="efs_")
-        # Only ever use the final path component so a stored name containing
-        # separators or ".." cannot write outside the temp directory.
-        temp_path = os.path.join(temp_dir, _safe_filename(name))
-        extract_args = argparse.Namespace(
-            repo=str(repo),
-            id=fid,
-            out=temp_path,
-            passphrase=passphrase
-        )
-        cmd_extract(extract_args)
-        return fid, name, temp_dir, temp_path
-
-    # Extract all selected files in parallel
-    max_workers = min(len(selected_files), os.cpu_count() or 1)
-    extracted = []
-    failed = []
-    with ThreadPoolExecutor(max_workers=max_workers) as ex:
-        future_map = {ex.submit(extract_to_temp, item): item for item in selected_files}
-        for fut in as_completed(future_map):
-            item = future_map[fut]
-            try:
-                extracted.append(fut.result())
-            except Exception as e:
-                failed.append((item[1], str(e)))
-
-    if failed:
-        error_msg = f"Failed to open {len(failed)} file(s):\n" + "\n".join(
-            [f"• {n}: {e}" for n, e in failed[:5]]
-        )
-        if len(failed) > 5:
-            error_msg += f"\n... and {len(failed) - 5} more"
-        QtWidgets.QMessageBox.warning(parent_window, "Error Opening Files", error_msg)
-
-    # Keep viewer references on the parent window so they aren't garbage-collected
-    if not hasattr(parent_window, '_open_viewers'):
-        parent_window._open_viewers = []
-
-    # Open a non-modal viewer for each successfully extracted file
-    for fid, name, temp_dir, temp_path in extracted:
-        try:
-            mime_type, _ = mimetypes.guess_type(name)
-
-            # Build closures that capture the correct paths / viewer for cleanup
-            def make_cleanup(tp, td):
-                def cleanup():
-                    try:
-                        os.remove(tp)
-                        os.rmdir(td)
-                    except Exception:
-                        pass
-                return cleanup
-
-            def make_remove_viewer(v):
-                def remove():
-                    try:
-                        parent_window._open_viewers.remove(v)
-                    except ValueError:
-                        pass
-                return remove
-
-            cleanup = make_cleanup(temp_path, temp_dir)
-
-            if mime_type and mime_type.startswith('image/'):
-                # Use None as parent so the viewer is an independent top-level window
-                # and does not obscure the main file listing window.
-                viewer = ImageViewer(temp_path, None)
-                parent_window._open_viewers.append(viewer)
-                viewer.finished.connect(cleanup)
-                viewer.finished.connect(make_remove_viewer(viewer))
-                viewer.show()
-            elif mime_type == 'application/pdf':
-                viewer = PDFViewer(temp_path, None)
-                parent_window._open_viewers.append(viewer)
-                viewer.finished.connect(cleanup)
-                viewer.finished.connect(make_remove_viewer(viewer))
-                viewer.show()
-            elif mime_type and mime_type.startswith('video/'):
-                player = VideoPlayer(temp_path, None)
-                parent_window._open_viewers.append(player)
-                player.finished.connect(cleanup)
-                player.finished.connect(make_remove_viewer(player))
-                player.show()
-            elif mime_type and mime_type.startswith('audio/'):
-                player = AudioPlayer(temp_path, None)
-                parent_window._open_viewers.append(player)
-                player.finished.connect(cleanup)
-                player.finished.connect(make_remove_viewer(player))
-                player.show()
-            else:
-                editor = TextEditor(temp_path, None)
-                parent_window._open_viewers.append(editor)
-                # Per-file save callback: set the correct file ID before saving
-                def make_text_save_callback(captured_fid):
-                    def callback(file_path, content):
-                        current_file_id_setter(captured_fid)
-                        on_text_file_saved_callback(file_path, content)
-                    return callback
-                editor.file_saved.connect(make_text_save_callback(fid))
-                editor.finished.connect(cleanup)
-                editor.finished.connect(make_remove_viewer(editor))
-                editor.show()
-
-        except Exception as e:
-            QtWidgets.QMessageBox.critical(parent_window, "Error", f"Failed to open {name}: {str(e)}")
-            try:
-                os.remove(temp_path)
-                os.rmdir(temp_dir)
-            except Exception:
-                pass
 
 
 def extract_selected_files(parent_window, repo, passphrase, selected_files):

@@ -12,11 +12,6 @@ from utils.core import unlock, update_file_in_vault
 from utils.maintain import cmd_rotate_master
 
 
-def _close_viewers(parent_window) -> bool:
-    from ui.gui_components.file_operations import close_open_viewers
-    return close_open_viewers(parent_window)
-
-
 def unlock_vault(parent_window, repo, passphrase, populate_callback):
     """Unlock the vault with the given passphrase.
     
@@ -40,22 +35,8 @@ def unlock_vault(parent_window, repo, passphrase, populate_callback):
         parent_window.inner = inner
         parent_window.kmaster = kmaster
         
-        # Hide passphrase input, show lock button
-        parent_window.pass_edit.setVisible(False)
-        parent_window.open_vault_btn.setVisible(False)
-        parent_window.lock_btn.setVisible(True)
-        
-        # Enable controls
-        parent_window.add_btn.setEnabled(True)
-        parent_window.add_folder_btn.setEnabled(True)
-        parent_window.save_btn.setEnabled(True)
-        parent_window.open_btn.setEnabled(True)
-        parent_window.remove_btn.setEnabled(True)
-        parent_window.rotate_btn.setEnabled(True)
-        parent_window.select_all_btn.setEnabled(True)
-        parent_window.deselect_all_btn.setEnabled(True)
-        parent_window.search_edit.setEnabled(True)
-        
+        parent_window.set_unlocked(True)
+
         populate_callback()
         parent_window.show_message("Vault unlocked successfully", "success")
         return inner, kmaster
@@ -74,53 +55,15 @@ def lock_vault(parent_window):
     Args:
         parent_window: Parent window with UI elements to update
     """
-    # Close open viewers first: each one holds a decrypted temp copy that is
-    # only removed when the viewer closes. Unsaved editors may still save here
-    # because the passphrase has not been cleared yet.
-    if not _close_viewers(parent_window):
+    # Close every open tab first: each holds a decrypted temp copy. Unsaved
+    # editors may still save here because the passphrase is still available.
+    # Then the session's temp folder is deleted.
+    if not parent_window.end_session():
         parent_window.show_message("Close or save the open files before locking the vault", "warning")
         return
 
-    # Wipe the master key before clearing the reference.
-    if parent_window.kmaster is not None:
-        try:
-            parent_window.kmaster.wipe()
-        except Exception:
-            pass
-
-    # Clear unlocked state but keep repo path
-    parent_window.inner = None
-    parent_window.kmaster = None
-    parent_window.current_editor = None
-    parent_window.current_file_id = None
-    parent_window.tree.clear()
-
-    # Disable controls that require unlock
-    for btn in (
-        parent_window.save_btn, parent_window.add_btn, parent_window.add_folder_btn, parent_window.open_btn,
-        parent_window.remove_btn, parent_window.rotate_btn, parent_window.select_all_btn, parent_window.deselect_all_btn,
-    ):
-        try:
-            btn.setEnabled(False)
-        except Exception:
-            pass
-    
-    # Disable and clear search field
-    try:
-        parent_window.search_edit.setEnabled(False)
-        parent_window.search_edit.clear()
-    except Exception:
-        pass
-
-    # Show passphrase UI again and hide lock button
-    try:
-        parent_window.pass_edit.clear()
-        parent_window.pass_edit.setVisible(True)
-        parent_window.open_vault_btn.setVisible(True)
-    except Exception:
-        pass
-    parent_window.lock_btn.setVisible(False)
-    parent_window.pass_edit.setFocus()
+    parent_window.pass_edit.clear()
+    parent_window.set_unlocked(False)
 
 
 def close_repository(parent_window):
@@ -145,43 +88,13 @@ def close_repository(parent_window):
     if reply != QtWidgets.QMessageBox.StandardButton.Yes:
         return False
 
-    if not _close_viewers(parent_window):
+    if not parent_window.end_session():
         parent_window.show_message("Close or save the open files before closing the vault", "warning")
         return False
 
-    # Wipe the master key before clearing the reference.
-    if parent_window.kmaster is not None:
-        try:
-            parent_window.kmaster.wipe()
-        except Exception:
-            pass
-
-    # Clear internal state
     parent_window.repo = None
-    parent_window.inner = None
-    parent_window.kmaster = None
-    parent_window.current_editor = None
-    parent_window.current_file_id = None
-    parent_window.tree.clear()
     parent_window.pass_edit.clear()
-
-    # Disable controls
-    for btn in (
-        parent_window.save_btn, parent_window.add_btn, parent_window.add_folder_btn, parent_window.open_btn,
-        parent_window.remove_btn, parent_window.rotate_btn, parent_window.select_all_btn, parent_window.deselect_all_btn,
-        parent_window.close_btn,
-    ):
-        try:
-            btn.setEnabled(False)
-        except Exception:
-            pass
-    
-    # Disable and clear search field
-    try:
-        parent_window.search_edit.setEnabled(False)
-        parent_window.search_edit.clear()
-    except Exception:
-        pass
+    parent_window.set_unlocked(False)
 
     try:
         parent_window.hide()
