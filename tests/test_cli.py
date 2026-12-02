@@ -39,7 +39,9 @@ def _run_cli(argv: list[str]) -> tuple[int, str]:
             args.func(args)
         return 0, buf.getvalue()
     except SystemExit as e:
-        return int(e.code or 0), buf.getvalue()
+        # sys.exit("message") carries a string code, which means exit status 1
+        code = e.code if isinstance(e.code, int) or e.code is None else 1
+        return int(code or 0), buf.getvalue()
 
 
 class TestBuildParser:
@@ -93,10 +95,11 @@ class TestBuildParser:
         assert args.m == DEFAULT_M_COST_KiB
         assert args.p == DEFAULT_PARALLELISM
 
-    def test_missing_passphrase_exits(self):
+    def test_passphrase_is_optional_at_parse_time(self):
+        # A missing --passphrase is resolved later (env var or hidden prompt).
         parser = build_parser()
-        with pytest.raises(SystemExit):
-            parser.parse_args(["init", "/tmp/v"])
+        args = parser.parse_args(["init", "/tmp/v"])
+        assert args.passphrase is None
 
     def test_unknown_subcommand_exits(self):
         parser = build_parser()
@@ -169,3 +172,83 @@ class TestCliRmAndRename:
         assert code == 0
         inner2, _, _ = unlock(tmp_vault, TEST_PASSPHRASE)
         assert inner2.files[0]["name"] == "renamed.txt"
+
+
+class TestPassphrasePrompt:
+    """--passphrase is optional: env var, then a hidden prompt."""
+
+    def _init(self, tmp_path):
+        return ["init", str(tmp_path / "v"), "-t", str(FAST_T), "-m", str(FAST_M), "-p", str(FAST_P)]
+
+    def _tty(self, answers):
+        it = iter(answers)
+        return (patch("ui.cli._stdin_is_terminal", return_value=True),
+                patch("ui.cli.getpass.getpass", side_effect=lambda prompt="": next(it)))
+
+    def test_init_prompts_twice_and_creates_vault(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("EFS_PASSPHRASE", raising=False)
+        a, b = self._tty([TEST_PASSPHRASE, TEST_PASSPHRASE])
+        with a, b:
+            code, _ = _run_cli(self._init(tmp_path))
+        assert code == 0
+        inner, k, _ = unlock(tmp_path / "v", TEST_PASSPHRASE)
+        k.wipe()
+
+    def test_init_mismatched_confirmation_exits(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("EFS_PASSPHRASE", raising=False)
+        a, b = self._tty([TEST_PASSPHRASE, "different"])
+        with a, b:
+            code, _ = _run_cli(self._init(tmp_path))
+        assert code != 0
+        assert not (tmp_path / "v" / "vault.enc").exists()
+
+    def test_empty_prompt_rejected(self, tmp_vault, monkeypatch):
+        monkeypatch.delenv("EFS_PASSPHRASE", raising=False)
+        a, b = self._tty([""])
+        with a, b:
+            code, _ = _run_cli(["ls", str(tmp_vault)])
+        assert code != 0
+
+    def test_ls_with_prompt(self, tmp_vault, monkeypatch):
+        monkeypatch.delenv("EFS_PASSPHRASE", raising=False)
+        a, b = self._tty([TEST_PASSPHRASE])
+        with a, b:
+            code, out = _run_cli(["ls", str(tmp_vault)])
+        assert code == 0 and "(empty)" in out
+
+    def test_env_var_used_without_prompt(self, tmp_vault, monkeypatch):
+        monkeypatch.setenv("EFS_PASSPHRASE", TEST_PASSPHRASE)
+        with patch("ui.cli.getpass.getpass", side_effect=AssertionError("should not prompt")):
+            code, out = _run_cli(["ls", str(tmp_vault)])
+        assert code == 0 and "(empty)" in out
+
+    def test_no_tty_and_no_passphrase_exits(self, tmp_vault, monkeypatch):
+        monkeypatch.delenv("EFS_PASSPHRASE", raising=False)
+        with patch("ui.cli._stdin_is_terminal", return_value=False):
+            code, _ = _run_cli(["ls", str(tmp_vault)])
+        assert code != 0
+
+    def test_flag_still_works_and_warns(self, tmp_vault, capsys):
+        code, out = _run_cli(["ls", str(tmp_vault), "--passphrase", TEST_PASSPHRASE])
+        assert code == 0 and "(empty)" in out
+        assert "shell history" in capsys.readouterr().err
+
+    def test_rotate_prompts_for_new_passphrase(self, tmp_vault, monkeypatch):
+        monkeypatch.delenv("EFS_PASSPHRASE", raising=False)
+        monkeypatch.delenv("EFS_NEW_PASSPHRASE", raising=False)
+        a, b = self._tty([TEST_PASSPHRASE, "new-pass-1", "new-pass-1"])
+        with a, b:
+            code, _ = _run_cli(["rotate-master", str(tmp_vault)])
+        assert code == 0
+        _, k, _ = unlock(tmp_vault, "new-pass-1")
+        k.wipe()
+
+    def test_rotate_empty_new_keeps_current(self, tmp_vault, monkeypatch):
+        monkeypatch.delenv("EFS_PASSPHRASE", raising=False)
+        monkeypatch.delenv("EFS_NEW_PASSPHRASE", raising=False)
+        a, b = self._tty([TEST_PASSPHRASE, ""])
+        with a, b:
+            code, _ = _run_cli(["rotate-master", str(tmp_vault)])
+        assert code == 0
+        _, k, _ = unlock(tmp_vault, TEST_PASSPHRASE)
+        k.wipe()

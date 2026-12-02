@@ -94,14 +94,26 @@ If the app is killed or crashes, the leftover folder is removed the next time th
 
 ### CLI Mode (Command Line)
 
+#### Passphrases
+Every command asks for the vault passphrase with hidden input, so it never ends up in your shell history:
+
+```text
+$ python src/efs.py ls /path/to/vault
+Vault passphrase:
+```
+
+`init` asks twice to confirm. For scripts, set the `EFS_PASSPHRASE` environment variable instead
+(and `EFS_NEW_PASSPHRASE` for `rotate-master`). `--passphrase "..."` still works, but it prints a
+warning because the value is visible in shell history and process lists.
+
 #### Initialize a New Vault
 ```bash
-python src/efs.py init /path/to/vault --passphrase "your-secure-passphrase"
+python src/efs.py init /path/to/vault
 ```
 
 **With custom Argon2 parameters:**
 ```bash
-python src/efs.py init /path/to/vault --passphrase "your-passphrase" -t 8 -m 524288 -p 4
+python src/efs.py init /path/to/vault -t 8 -m 524288 -p 4
 ```
 
 - `-t`: Time cost (iterations), default: 4
@@ -111,39 +123,46 @@ python src/efs.py init /path/to/vault --passphrase "your-passphrase" -t 8 -m 524
 #### Add Files
 ```bash
 # Add a single file
-python src/efs.py add /path/to/vault /path/to/file.txt --passphrase "your-passphrase"
+python src/efs.py add /path/to/vault /path/to/file.txt
 
 # Preserve folder structure
-python src/efs.py add /path/to/vault /path/to/file.txt --relpath "documents/file.txt" --passphrase "your-passphrase"
+python src/efs.py add /path/to/vault /path/to/file.txt --relpath "documents/file.txt"
 ```
 
 #### List Files
 ```bash
-python src/efs.py ls /path/to/vault --passphrase "your-passphrase"
+python src/efs.py ls /path/to/vault
 ```
 
 #### Extract Files
 ```bash
-python src/efs.py extract /path/to/vault <file-id> /output/path.txt --passphrase "your-passphrase"
+python src/efs.py extract /path/to/vault <file-id> /output/path.txt
 ```
 
 #### Remove Files
 ```bash
-python src/efs.py rm /path/to/vault <file-id> --passphrase "your-passphrase"
+python src/efs.py rm /path/to/vault <file-id>
 ```
 
 #### Rename Files
 ```bash
-python src/efs.py rename /path/to/vault <file-id> "new-name.txt" --passphrase "your-passphrase"
+python src/efs.py rename /path/to/vault <file-id> "new-name.txt"
 ```
 
 #### Rotate Master Key
 ```bash
-# Change passphrase only
-python src/efs.py rotate-master /path/to/vault --passphrase "old-passphrase" --new-passphrase "new-passphrase"
+# Prompts for the current passphrase, then the new one (twice).
+# Leave the new one empty to keep the current passphrase, e.g. when only changing Argon2 parameters.
+python src/efs.py rotate-master /path/to/vault
 
-# Change passphrase and Argon2 parameters
-python src/efs.py rotate-master /path/to/vault --passphrase "old-passphrase" --new-passphrase "new-passphrase" -t 8 -m 524288 -p 4
+# Change Argon2 parameters too
+python src/efs.py rotate-master /path/to/vault -t 8 -m 524288 -p 4
+```
+
+#### Scripting example
+```bash
+export EFS_PASSPHRASE="..."   # PowerShell: $env:EFS_PASSPHRASE = "..."
+python src/efs.py ls /path/to/vault
 ```
 
 ## 📁 Project Structure
