@@ -128,34 +128,20 @@ class VideoPlayer(QtWidgets.QDialog):
         self.media_player.durationChanged.connect(_on_duration_changed)
 
     def load_video(self, video_path: str):
-        try:
-            import shutil
-            import tempfile
-            try:
-                if self._temp_copy_path and os.path.exists(self._temp_copy_path):
-                    os.remove(self._temp_copy_path)
-            except Exception:pass
-
-            suffix = Path(video_path).suffix
-            fd, tmpname = tempfile.mkstemp(suffix=suffix)
-            os.close(fd)
-            shutil.copy2(video_path, tmpname)
-            self._temp_copy_path = tmpname
-            url = QtCore.QUrl.fromLocalFile(self._temp_copy_path)
-            self.media_player.setSource(url)
-            self.media_player.play()
-        except Exception as e:
-            url = QtCore.QUrl.fromLocalFile(video_path)
-            self.media_player.setSource(url)
-            self.media_player.play()
+        # Play the given file directly. It is already a private decrypted
+        # copy; making a second copy with mkstemp put more plaintext in the
+        # system temp folder that the vault never tracked or cleaned up.
+        self._video_path = video_path
+        self.media_player.setSource(QtCore.QUrl.fromLocalFile(video_path))
+        self.media_player.play()
 
     def closeEvent(self, event):
-        try:self.media_player.stop()
-        except Exception:pass
         try:
-            if self._temp_copy_path and os.path.exists(self._temp_copy_path):
-                os.remove(self._temp_copy_path)
-        except Exception:pass
+            self.media_player.stop()
+            # Release the file handle so the decrypted copy can be deleted.
+            self.media_player.setSource(QtCore.QUrl())
+        except Exception:
+            pass
         return super().closeEvent(event)
 
     def _on_media_error(self, err, err_str):
@@ -163,7 +149,7 @@ class VideoPlayer(QtWidgets.QDialog):
         print(f"Player error: {err_str}")
         try:
             import os
-            os.startfile(self._temp_copy_path)  # Windows: opens with default app (VLC if installed)
+            os.startfile(self._video_path)  # Windows: opens with default app (VLC if installed)
         except Exception:
             pass
 

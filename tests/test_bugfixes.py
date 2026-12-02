@@ -140,3 +140,50 @@ class TestCliEntryPoint:
         assert r.returncode == 1
         assert "Traceback" not in r.stderr
         assert "not found" in r.stderr
+
+
+def _workspace_module():
+    # Loaded by path: test_cli replaces the ui.gui_components package with a
+    # mock in sys.modules, so a normal import could return that mock.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "efs_workspace_under_test", SRC / "ui" / "gui_components" / "workspace.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestTempWorkspace:
+    """Decrypted copies used by the GUI tabs (no Qt needed)."""
+
+    def _ws(self, tmp_path):
+        return _workspace_module().TempWorkspace(base_dir=tmp_path)
+
+    def test_write_remove_and_cleanup(self, tmp_path: Path):
+        ws = self._ws(tmp_path)
+        a = ws.write("a.txt", b"secret a")
+        b = ws.write("a.txt", b"secret b")  # same name, no collision
+        assert a != b and a.read_bytes() == b"secret a"
+        assert ws.remove(a) and not a.exists() and not a.parent.exists()
+        assert b.exists()
+        assert ws.cleanup() and ws.is_clean
+
+    def test_names_cannot_escape_workspace(self, tmp_path: Path):
+        ws = self._ws(tmp_path)
+        p = ws.write("../../evil.txt", b"x")
+        assert p.parent.parent == ws.root and p.name == "evil.txt"
+        assert not ws.remove(tmp_path / "outside" / "f.txt")
+        ws.cleanup()
+
+    def test_sweep_removes_only_abandoned_sessions(self, tmp_path: Path):
+        sweep_stale_sessions = _workspace_module().sweep_stale_sessions
+        live = self._ws(tmp_path)
+        live.write("open.txt", b"in use")
+        stale = tmp_path / "efs_session_crashed"
+        (stale / "x").mkdir(parents=True)
+        (stale / ".lock").write_text("")
+        (stale / "x" / "left.txt").write_bytes(b"leftover plaintext")
+        assert sweep_stale_sessions(tmp_path) == 1
+        assert not stale.exists()
+        assert live.root.exists()
+        live.cleanup()

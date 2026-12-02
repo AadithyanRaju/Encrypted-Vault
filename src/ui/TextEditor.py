@@ -94,11 +94,12 @@ class TextEditor(QtWidgets.QDialog):
             with open(self.file_path, 'w', encoding='utf-8') as f:
                 f.write(content)
             
-            # Emit signal to notify parent about the save
-            self.file_saved.emit(self.file_path, content)
             # Saved content is the new baseline, so closing afterwards does
             # not prompt about "unsaved" changes again.
             self.original_content = content
+
+            # Emit signal to notify parent about the save
+            self.file_saved.emit(self.file_path, content)
 
             self.show_message("File saved successfully", "success")
         except Exception as e:

@@ -79,13 +79,18 @@ python src/efs.py gui /path/to/vault
 ```
 
 **GUI Features:**
-- 🔓 Unlock/lock vault with master passphrase
+- VS Code-style layout: dark theme, Explorer tree on the left, open files in tabs in the centre, status bar at the bottom
+- 🔓 Unlock/lock vault with master passphrase (Ctrl+L locks)
 - ➕ Add individual files or entire folders
-- 📂 Browse files in tree view with search/filter
-- 👁️ Preview images, PDFs, videos, audio, and text files
+- 📂 Browse files in the folder tree with search/filter; Ctrl/Shift+click to multi-select
+- 👁️ Double-click (or Enter) to open images, PDFs, videos, audio and text files in tabs; Ctrl+Tab switches, Ctrl+W closes
+- ✍️ Edit text files in place; Ctrl+S re-encrypts them into the vault (● marks unsaved tabs)
 - 💾 Extract files individually or in bulk
-- ✏️ Rename and delete files
-- 🔑 Change master password
+- ✏️ Remove files, change master password
+
+**Temporary files:** an open file is decrypted into a private `efs_session_*` folder in the system temp directory.
+Its copy is deleted when its tab closes, and the whole folder is deleted when the vault is locked or closed or the app exits.
+If the app is killed or crashes, the leftover folder is removed the next time the GUI starts.
 
 ### CLI Mode (Command Line)
 
