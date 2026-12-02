@@ -362,12 +362,23 @@ def cmd_gui(args: argparse.Namespace) -> None:
                     previous.wipe()
 
         def _adopt(self, result):
+            """Take the fresh (inner, kmaster) from a vault operation and redraw.
+
+            The shared helpers used to call populate() *before* returning the
+            new metadata, so the tree was rebuilt from the stale file list and
+            added/removed files did not show up. Refreshing here, after the
+            new metadata is stored, fixes that and closes tabs of removed files.
+            """
             if result[0] is not None:
                 old = self.kmaster
                 self.inner, self.kmaster = result
                 if old is not None and old is not self.kmaster:
                     old.wipe()
-                self._update_status_counts()
+                self.populate()
+
+        @staticmethod
+        def _noop():
+            pass
 
         def populate(self):
             expanded = set()
@@ -473,13 +484,13 @@ def cmd_gui(args: argparse.Namespace) -> None:
             return out
 
         def add_file(self):
-            self._adopt(add_single_file(self, self.repo, self.pass_edit.text(), self.populate))
+            self._adopt(add_single_file(self, self.repo, self.pass_edit.text(), self._noop))
 
         def add_folder(self):
-            self._adopt(add_folder(self, self.repo, self.pass_edit.text(), self.populate))
+            self._adopt(add_folder(self, self.repo, self.pass_edit.text(), self._noop))
 
         def remove_files(self):
-            self._adopt(remove_selected_files(self, self.repo, self.pass_edit.text(), self.get_selected_files(), self.populate))
+            self._adopt(remove_selected_files(self, self.repo, self.pass_edit.text(), self.get_selected_files(), self._noop))
 
         def close_repo(self):
             close_repository(self)
@@ -490,7 +501,7 @@ def cmd_gui(args: argparse.Namespace) -> None:
         def on_text_file_saved(self, fid: str, content: str):
             """Re-encrypt an edited text file back into the vault."""
             self.current_file_id = fid
-            self._adopt(save_text_file_to_vault(self, self.repo, fid, content, self.pass_edit.text(), self.populate))
+            self._adopt(save_text_file_to_vault(self, self.repo, fid, content, self.pass_edit.text(), self._noop))
 
         def open_files(self, selected):
             """Decrypt each selected file into the session temp folder and open a tab."""
